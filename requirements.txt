@@ -11,7 +11,7 @@ pillow==11.3.0
 proglog==0.1.12
 python-dotenv==1.2.2
 requests==2.34.2
-setuptools
+setuptools==80.9.0
 six==1.17.0
 soupsieve==2.9.1
 tqdm==4.70.0

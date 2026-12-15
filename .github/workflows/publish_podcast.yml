@@ -44,7 +44,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event_name == 'workflow_run' && 'main' || github.ref }}
 
@@ -54,10 +54,10 @@ jobs:
           sudo apt-get install -y ffmpeg
 
       - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Cache Cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/bin/
@@ -65,13 +65,13 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             podcast-pipeline/target/
-          key: ${{ runner.os }}-cargo-podcast-${{ hashFiles('podcast-pipeline/Cargo.toml') }}
+          key: ${{ runner.os }}-cargo-podcast-${{ hashFiles('podcast-pipeline/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-podcast-
 
       - name: Build podcast pipeline
         working-directory: podcast-pipeline
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Run podcast generation & publishing pipeline
         working-directory: podcast-pipeline

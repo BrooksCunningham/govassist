@@ -7,7 +7,7 @@ language = "rust"
 service_id = "eyX0ud97GMymgCUoM2oT9R"
 
 [scripts]
-build = "cargo build --bin govassist-podcast-edge --release --target wasm32-wasip1 --color always"
+build = "cargo build --bin govassist-podcast-edge --release --target wasm32-wasip1 --locked --color always"
 
 [setup]
   [setup.backends]
@@ -47,5 +47,5 @@ build = "cargo build --bin govassist-podcast-edge --release --target wasm32-wasi
 
   [local_server.secret_stores]
     [local_server.secret_stores.fos_secrets]
-    file = "local/secrets.example.json"
+    file = "local/secrets.json"
     format = "json"

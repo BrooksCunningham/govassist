@@ -203,7 +203,5 @@ Thumbs.db
 
 
 
-podcast-edge/Cargo.lock
 podcast-edge/local/secrets.example.json
 podcast-edge/README.md
-podcast-pipeline/Cargo.lock
