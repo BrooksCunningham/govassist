@@ -1,0 +1,51 @@
+# Fastly Compute manifest for govassist.brookscunningham.com
+manifest_version = 3
+name = "govassist-podcast-edge"
+description = "Serves https://govassist.brookscunningham.com (RSS feed.xml, MP3 episodes with Range/206 support, WebVTT captions, chapters, artwork, and HTML landing page) from private Fastly Object Storage (us-east)"
+authors = ["Brooks Cunningham"]
+language = "rust"
+service_id = "eyX0ud97GMymgCUoM2oT9R"
+
+[scripts]
+build = "cargo build --bin govassist-podcast-edge --release --target wasm32-wasip1 --color always"
+
+[setup]
+  [setup.backends]
+    [setup.backends.fos_origin]
+    address = "us-east.object.fastlystorage.app"
+    port = 443
+    description = "Fastly Object Storage (us-east) S3-compatible origin"
+
+  [setup.config_stores]
+    [setup.config_stores.fos_config]
+    description = "Fastly Object Storage bucket, region, and optional key_prefix"
+      [setup.config_stores.fos_config.items]
+        [setup.config_stores.fos_config.items.region]
+        value = "us-east"
+        description = "Fastly Object Storage region"
+        [setup.config_stores.fos_config.items.bucket]
+        value = "youngsville-council-podcast"
+        description = "Private Fastly Object Storage bucket name"
+        [setup.config_stores.fos_config.items.key_prefix]
+        value = ""
+        description = "Optional object key prefix inside the bucket"
+
+  [setup.secret_stores]
+    [setup.secret_stores.fos_secrets]
+    description = "Private Fastly Object Storage S3 access_key_id and secret_access_key"
+
+[local_server]
+  [local_server.backends]
+    [local_server.backends.fos_origin]
+    url = "http://127.0.0.1:9000"
+    override_host = "us-east.object.fastlystorage.app"
+
+  [local_server.config_stores]
+    [local_server.config_stores.fos_config]
+    file = "local/config.json"
+    format = "json"
+
+  [local_server.secret_stores]
+    [local_server.secret_stores.fos_secrets]
+    file = "local/secrets.example.json"
+    format = "json"

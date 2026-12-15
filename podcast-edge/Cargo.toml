@@ -1,0 +1,18 @@
+[package]
+name = "govassist-podcast-edge"
+version = "0.1.0"
+edition = "2021"
+description = "Fastly Compute edge service (Rust) serving govassist.brookscunningham.com for the Youngsville City Council podcast RSS feed and media backed by private Fastly Object Storage"
+license = "MIT"
+
+[profile.release]
+debug = 0
+opt-level = "s"
+lto = true
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+fastly = "0.13.3"
+hex = "0.4"
+hmac = "0.12"
+sha2 = "0.10"
