@@ -1,0 +1,52 @@
+[package]
+name = "youngsville-podcast-pipeline"
+version = "0.1.0"
+edition = "2021"
+description = "Automated multi-host podcast generation and Apple Podcasts RSS publishing pipeline for City of Youngsville City Council meeting transcripts"
+license = "MIT"
+rust-version = "1.80"
+
+[dependencies]
+anyhow = "=1.0.95"
+base64 = "=0.22.1"
+chrono = { version = "=0.4.39", features = ["serde"] }
+clap = { version = "=4.5.23", features = ["derive", "env"] }
+dotenvy = "=0.15.7"
+hex = "=0.4.3"
+hmac = "=0.12.1"
+quick-xml = "=0.37.2"
+regex = "=1.11.1"
+reqwest = { version = "=0.11.27", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "=1.0.217", features = ["derive"] }
+serde_json = "=1.0.134"
+sha2 = "=0.10.8"
+tempfile = "=3.14.0"
+thiserror = "=2.0.9"
+tokio = { version = "=1.42.0", features = ["fs", "macros", "process", "rt-multi-thread", "time"] }
+tracing = "=0.1.41"
+tracing-subscriber = { version = "=0.3.19", features = ["env-filter"] }
+url = "=2.5.4"
+uuid = { version = "=1.11.0", features = ["v5"] }
+
+# Pin transitive crates that adopted edition 2024 in later releases so builds succeed on Rust 1.83+
+anstyle-query = "=1.1.2"
+anstyle-wincon = "=3.0.6"
+backtrace = "=0.3.74"
+cpufeatures = "=0.2.16"
+encoding_rs = "=0.8.35"
+getrandom = "=0.2.15"
+hashbrown = "=0.15.2"
+icu_collections = "=1.5.0"
+icu_locid = "=1.5.0"
+icu_normalizer = "=1.5.0"
+icu_properties = "=1.5.1"
+icu_provider = "=1.5.0"
+idna_adapter = "=1.2.0"
+indexmap = "=2.7.0"
+jobserver = "=0.1.32"
+mio = "=1.0.3"
+windows-sys = "=0.59.0"
+zeroize = "=1.8.1"
+
+[dev-dependencies]
+tokio = { version = "=1.42.0", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "time"] }
