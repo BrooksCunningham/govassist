@@ -118,6 +118,11 @@ You can also trigger the workflow manually from the Actions tab.
 - **`notebooklm_source.txt`**: Combined text file ready for NotebookLM upload
 - **`meeting_documents/`**: Directory with individual text files for each document
 
+## Automated Podcast Publishing & Fastly Compute Edge Delivery
+
+- **[`podcast-pipeline/`](podcast-pipeline/)**: Rust CLI that transforms transcripts in `transcriptions/` (enriched with optional scraped agendas in `scraped_content/`) into a two-host podcast published to an Apple Podcasts–compatible RSS 2.0 feed backed by Fastly Object Storage (`us-east`).
+- **[`podcast-edge/`](podcast-edge/)**: Fastly Compute Rust service (`fastly 0.13.3`, `wasm32-wasip1`) serving `https://govassist.brookscunningham.com` (HTML landing page with RSS autodiscovery, `feed.xml`, byte-range MP3 audio streaming, WebVTT captions, Podcasting 2.0 chapters, and cover artwork) from private Fastly Object Storage.
+
 ## License
 
 See `LICENSE` for license details.

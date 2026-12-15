@@ -121,8 +121,12 @@ celerybeat.pid
 # SageMath parsed files
 *.sage.py
 
-# Environments
+# Environments & secrets
 .env
+.env.*
+!.env.example
+!**/.env.example
+.conda/
 .venv
 env/
 venv/
@@ -165,3 +169,41 @@ audio_extracts/Multimedia_*
 # Test files for scraper
 test_page.html
 meeting_documents_backup/
+
+# Media downloads & local audio artifacts
+mp4_downloads/
+audio_extracts/
+*.mp3
+*.mp4
+*.wav
+*.pcm
+
+# Rust build artifacts & debug symbols
+**/*.rs.bk
+*.pdb
+*.wasm
+
+# Podcast pipeline local artifacts & secrets
+podcast-pipeline/.env
+podcast-pipeline/output/
+podcast-pipeline/staging/
+podcast-pipeline/target/
+
+# Fastly Compute edge service build artifacts & local secrets
+podcast-edge/target/
+podcast-edge/pkg/
+podcast-edge/bin/
+podcast-edge/profiles/
+podcast-edge/local/secrets.json
+podcast-edge/local/*.local.json
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+
+
+podcast-edge/Cargo.lock
+podcast-edge/local/secrets.example.json
+podcast-edge/README.md
+podcast-pipeline/Cargo.lock

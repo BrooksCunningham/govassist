@@ -1,0 +1,116 @@
+name: Publish Youngsville Council Podcast
+
+on:
+  workflow_dispatch:
+    inputs:
+      meeting:
+        description: "Optional specific meeting_id or transcript filename to process"
+        required: false
+        default: ""
+      force:
+        description: "Force regeneration of already-published meetings"
+        type: boolean
+        required: false
+        default: false
+      limit:
+        description: "Maximum number of meetings to process (default: 2)"
+        required: false
+        default: "2"
+      since:
+        description: "Optional earliest meeting date YYYY-MM-DD (blank = all dates)"
+        required: false
+        default: ""
+  push:
+    branches:
+      - main
+    paths:
+      - "transcriptions/*.txt"
+  workflow_run:
+    workflows:
+      - "Run Transcription Pipeline"
+    types:
+      - completed
+    branches:
+      - main
+
+concurrency:
+  group: publish-podcast
+  cancel-in-progress: false
+
+jobs:
+  generate-and-publish:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && 'main' || github.ref }}
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            podcast-pipeline/target/
+          key: ${{ runner.os }}-cargo-podcast-${{ hashFiles('podcast-pipeline/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-podcast-
+
+      - name: Build podcast pipeline
+        working-directory: podcast-pipeline
+        run: cargo build --release
+
+      - name: Run podcast generation & publishing pipeline
+        working-directory: podcast-pipeline
+        env:
+          RUST_LOG: info
+          TRANSCRIPTS_DIR: ../transcriptions
+          AGENDAS_DIR: ../scraped_content
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_SCRIPT_MODEL: ${{ vars.GEMINI_SCRIPT_MODEL || 'gemini-3-flash-preview' }}
+          GEMINI_TTS_MODEL: ${{ vars.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts' }}
+          FASTLY_OS_ENDPOINT: ${{ secrets.FASTLY_OS_ENDPOINT }}
+          FASTLY_OS_REGION: ${{ secrets.FASTLY_OS_REGION }}
+          FASTLY_OS_BUCKET: ${{ secrets.FASTLY_OS_BUCKET }}
+          FASTLY_OS_ACCESS_KEY_ID: ${{ secrets.FASTLY_OS_ACCESS_KEY_ID }}
+          FASTLY_OS_SECRET_ACCESS_KEY: ${{ secrets.FASTLY_OS_SECRET_ACCESS_KEY }}
+          PUBLIC_CDN_BASE_URL: ${{ vars.PUBLIC_CDN_BASE_URL }}
+          FASTLY_SERVICE_ID: ${{ secrets.FASTLY_SERVICE_ID }}
+          FASTLY_API_TOKEN: ${{ secrets.FASTLY_API_TOKEN }}
+          FASTLY_PURGE_URL_TOO: "false"
+          PODCAST_ARTWORK_URL: ${{ vars.PODCAST_ARTWORK_URL }}
+          PODCAST_OWNER_EMAIL: ${{ vars.PODCAST_OWNER_EMAIL }}
+        run: |
+          ARGS=("run")
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ -n "${{ inputs.meeting }}" ]; then
+              ARGS+=("--meeting" "${{ inputs.meeting }}")
+            fi
+            if [ "${{ inputs.force }}" = "true" ]; then
+              ARGS+=("--force")
+            fi
+            if [ -n "${{ inputs.limit }}" ]; then
+              ARGS+=("--limit" "${{ inputs.limit }}")
+            fi
+            if [ -n "${{ inputs.since }}" ]; then
+              ARGS+=("--since" "${{ inputs.since }}")
+            fi
+          else
+            # Automatic runs (push / workflow_run): publish only recent new meetings
+            # so monthly runs stay safely within Gemini Free Tier daily TTS quotas.
+            ARGS+=("--since" "2026-11-01" "--limit" "2")
+          fi
+          ./target/release/youngsville-podcast-pipeline "${ARGS[@]}"
