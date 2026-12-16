@@ -99,13 +99,15 @@ pub fn render_webvtt(turn_timings: &[TurnTiming]) -> String {
     for (cue_idx, turn) in turn_timings.iter().enumerate() {
         let start = format_vtt_timestamp(turn.start_secs);
         let end = format_vtt_timestamp(turn.end_secs);
+        let speaker = sanitize_vtt_speaker(&turn.speaker);
+        let text = sanitize_vtt_text(&turn.text);
         out.push_str(&format!(
             "{}\n{} --> {}\n<v {}>{}\n\n",
             cue_idx + 1,
             start,
             end,
-            turn.speaker,
-            turn.text
+            speaker,
+            text
         ));
     }
     out
@@ -143,12 +145,28 @@ pub fn build_chapters_json(
     }
 }
 
-/// Strips inline TTS-only tags like `<short pause>` from captions so readers see clean prose.
+/// Strips inline TTS-only tags (of any length), stray angle brackets, newlines, and WebVTT
+/// cue separators (`-->`) so captions render as clean, single-line prose without cue injection.
 fn clean_caption_text(spoken: &str) -> String {
-    let re_cues = Regex::new(r"<[^>]{1,30}>").expect("valid cue regex");
-    let re_ws = Regex::new(r"\s{2,}").expect("valid ws regex");
-    let stripped = re_cues.replace_all(spoken, " ");
-    re_ws.replace_all(stripped.trim(), " ").to_string()
+    sanitize_vtt_text(spoken)
+}
+
+fn sanitize_vtt_text(raw: &str) -> String {
+    let re_tags = Regex::new(r"<[^>]*>").expect("valid cue regex");
+    let re_ws = Regex::new(r"\s+").expect("valid ws regex");
+    let stripped = re_tags.replace_all(raw, " ");
+    let no_arrows = stripped.replace("-->", "- ->").replace(['<', '>'], "");
+    re_ws.replace_all(no_arrows.trim(), " ").to_string()
+}
+
+fn sanitize_vtt_speaker(raw: &str) -> String {
+    let cleaned = raw.replace("-->", "").replace(['<', '>', '\r', '\n'], " ");
+    let trimmed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if trimmed.is_empty() {
+        "Host".to_string()
+    } else {
+        trimmed
+    }
 }
 
 fn format_vtt_timestamp(secs: f64) -> String {
@@ -215,5 +233,21 @@ mod tests {
         assert_eq!(chapters.chapters.len(), 2);
         assert_eq!(chapters.chapters[0].start_time, 0.0);
         assert!(chapters.chapters[1].start_time > 0.0);
+    }
+
+    #[test]
+    fn sanitizes_webvtt_cue_injection_and_long_tags() {
+        let timings = vec![TurnTiming {
+            turn_index: 0,
+            speaker: "Maya\n00:00:01.000 --> 00:00:02.000<script>".into(),
+            text: "Line one\n\n00:00:05.000 --> 00:00:09.000\n<c.evil_very_long_class_name_over_30_chars>Injected</c>".into(),
+            start_secs: 0.0,
+            end_secs: 4.0,
+        }];
+        let vtt = render_webvtt(&timings);
+        // Only one valid WebVTT timing arrow line should exist (the real cue header)
+        assert_eq!(vtt.matches("-->").count(), 1);
+        assert!(!vtt.contains("<c.evil"));
+        assert!(!vtt.contains("<script>"));
     }
 }
