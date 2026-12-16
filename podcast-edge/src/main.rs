@@ -1,8 +1,13 @@
 use chrono::Utc;
 use fastly::http::{header, Method, StatusCode};
 use fastly::{ConfigStore, Error, Request, Response, SecretStore};
-use govassist_podcast_edge::landing::{render_landing_html, PUBLIC_DOMAIN};
-use govassist_podcast_edge::routing::{classify_request, RouteDecision, SyntheticResponse};
+use govassist_podcast_edge::landing::{
+    render_landing_html, FRAME_OPTIONS_VALUE, HSTS_VALUE, LANDING_CSP_VALUE, NOSNIFF_VALUE,
+    PUBLIC_DOMAIN, REFERRER_POLICY_VALUE,
+};
+use govassist_podcast_edge::routing::{
+    classify_request, sanitize_range_header, RouteDecision, SyntheticResponse,
+};
 use govassist_podcast_edge::sigv4::{build_object_uri, sign_get_or_head, EMPTY_PAYLOAD_SHA256};
 use std::time::Duration;
 
@@ -24,14 +29,18 @@ fn main(req: Request) -> Result<Response, Error> {
     let bucket = match config.get("bucket") {
         Some(b) if !b.trim().is_empty() => b.trim().to_string(),
         _ => {
-            return Ok(Response::from_status(StatusCode::INTERNAL_SERVER_ERROR)
+            let mut resp = Response::from_status(StatusCode::INTERNAL_SERVER_ERROR)
                 .with_header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-                .with_body("Misconfigured edge service: missing 'bucket' in fos_config\n"));
+                .with_header(header::CACHE_CONTROL, "no-store")
+                .with_body("Misconfigured edge service: missing 'bucket' in fos_config\n");
+            apply_base_security_headers(&mut resp);
+            return Ok(resp);
         }
     };
     let region = config
         .get("region")
-        .filter(|r| !r.trim().is_empty())
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty())
         .unwrap_or_else(|| "us-east".to_string());
     let key_prefix = config.get("key_prefix").unwrap_or_default();
 
@@ -48,8 +57,13 @@ fn main(req: Request) -> Result<Response, Error> {
     let mut bereq = Request::new(method, &origin_url);
     bereq.set_header(header::HOST, &fos_host);
 
-    if let Some(range) = req.get_header(header::RANGE) {
-        bereq.set_header(header::RANGE, range);
+    if origin_route.policy.accept_ranges {
+        if let Some(range) = req
+            .get_header_str(header::RANGE)
+            .and_then(sanitize_range_header)
+        {
+            bereq.set_header(header::RANGE, range);
+        }
     }
 
     // Sign outgoing backend requests ONLY on cache miss via `set_before_send`
@@ -156,6 +170,7 @@ fn main(req: Request) -> Result<Response, Error> {
         let mut not_found = Response::from_status(StatusCode::NOT_FOUND)
             .with_header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
             .with_header(header::CACHE_CONTROL, "public, max-age=15");
+        apply_base_security_headers(&mut not_found);
         if !method_str.eq_ignore_ascii_case("HEAD") {
             not_found.set_body("Not Found\n");
         }
@@ -167,6 +182,7 @@ fn main(req: Request) -> Result<Response, Error> {
         let mut err_resp = Response::from_status(StatusCode::BAD_GATEWAY)
             .with_header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
             .with_header(header::CACHE_CONTROL, "no-store");
+        apply_base_security_headers(&mut err_resp);
         if !method_str.eq_ignore_ascii_case("HEAD") {
             err_resp.set_body("Upstream storage unavailable\n");
         }
@@ -178,17 +194,25 @@ fn main(req: Request) -> Result<Response, Error> {
         resp.set_header(header::ACCEPT_RANGES, "bytes");
     }
 
+    apply_base_security_headers(&mut resp);
     Ok(resp)
+}
+
+fn apply_base_security_headers(resp: &mut Response) {
+    resp.set_header(header::STRICT_TRANSPORT_SECURITY, HSTS_VALUE);
+    resp.set_header(header::X_CONTENT_TYPE_OPTIONS, NOSNIFF_VALUE);
+    resp.set_header(header::REFERRER_POLICY, REFERRER_POLICY_VALUE);
 }
 
 fn build_synthetic_response(synth: SyntheticResponse, method: &str) -> Response {
     let is_head = method.eq_ignore_ascii_case("HEAD");
-    match synth {
+    let mut resp = match synth {
         SyntheticResponse::LandingHtml => {
             let mut resp = Response::from_status(StatusCode::OK)
                 .with_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
                 .with_header(header::CACHE_CONTROL, "public, max-age=300")
-                .with_header("Surrogate-Key", "landing");
+                .with_header(header::X_FRAME_OPTIONS, FRAME_OPTIONS_VALUE)
+                .with_header(header::CONTENT_SECURITY_POLICY, LANDING_CSP_VALUE);
             if !is_head {
                 resp.set_body(render_landing_html());
             }
@@ -223,5 +247,7 @@ fn build_synthetic_response(synth: SyntheticResponse, method: &str) -> Response 
             }
             resp
         }
-    }
+    };
+    apply_base_security_headers(&mut resp);
+    resp
 }

@@ -1,6 +1,13 @@
 pub const PUBLIC_DOMAIN: &str = "govassist.brookscunningham.com";
 pub const FEED_URL: &str = "https://govassist.brookscunningham.com/feed.xml";
 
+pub const HSTS_VALUE: &str = "max-age=31536000; includeSubDomains";
+pub const NOSNIFF_VALUE: &str = "nosniff";
+pub const REFERRER_POLICY_VALUE: &str = "no-referrer";
+pub const FRAME_OPTIONS_VALUE: &str = "DENY";
+pub const LANDING_CSP_VALUE: &str =
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
+
 /// Minimal, accessible HTML5 landing page for `https://govassist.brookscunningham.com/`
 /// with RSS autodiscovery `<link rel="alternate" type="application/rss+xml">`.
 pub fn render_landing_html() -> &'static str {
@@ -48,7 +55,6 @@ pub fn render_landing_html() -> &'static str {
       word-break: break-all;
       font-size: 0.92rem;
     }
-    footer { margin-top: 2.5rem; font-size: 0.85rem; opacity: 0.7; }
   </style>
 </head>
 <body>
@@ -61,10 +67,6 @@ pub fn render_landing_html() -> &'static str {
       <a class="btn" href="/feed.xml">Open RSS Feed (feed.xml)</a>
       <code>https://govassist.brookscunningham.com/feed.xml</code>
     </section>
-
-    <footer>
-      Served at the edge via Fastly Compute &amp; Fastly Object Storage.
-    </footer>
   </main>
 </body>
 </html>
@@ -81,5 +83,6 @@ mod tests {
         assert!(html.contains(r#"<link rel="alternate" type="application/rss+xml""#));
         assert!(html.contains(FEED_URL));
         assert!(html.contains(r#"href="/feed.xml""#));
+        assert!(!html.to_ascii_lowercase().contains("fastly"));
     }
 }

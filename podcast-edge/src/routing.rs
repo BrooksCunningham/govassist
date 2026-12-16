@@ -199,6 +199,31 @@ fn has_ext_ci(name: &str, ext: &str) -> bool {
         && name[name.len() - ext.len()..].eq_ignore_ascii_case(ext)
 }
 
+/// Validates and normalizes an incoming HTTP `Range` header for `bytes=` byte-range requests.
+/// Returns `None` for non-byte ranges, malformed characters, or overly long headers so untrusted
+/// `Range` values cannot disrupt SigV4 signing or non-range origin requests.
+pub fn sanitize_range_header(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 128 {
+        return None;
+    }
+    let prefix = trimmed.get(..6)?;
+    if !prefix.eq_ignore_ascii_case("bytes=") {
+        return None;
+    }
+    let spec = &trimmed[6..];
+    if spec.is_empty()
+        || !spec.bytes().any(|b| b.is_ascii_digit())
+        || !spec
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b',' | b' '))
+    {
+        return None;
+    }
+    let collapsed = spec.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(format!("bytes={collapsed}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,5 +321,26 @@ mod tests {
                 allow_get_head: false,
             })
         );
+    }
+
+    #[test]
+    fn validates_and_normalizes_range_headers() {
+        assert_eq!(
+            sanitize_range_header("bytes=0-1023"),
+            Some("bytes=0-1023".to_string())
+        );
+        assert_eq!(
+            sanitize_range_header("  BYTES=0-99,   200-299  "),
+            Some("bytes=0-99, 200-299".to_string())
+        );
+        assert_eq!(
+            sanitize_range_header("bytes=-500"),
+            Some("bytes=-500".to_string())
+        );
+        assert_eq!(sanitize_range_header("items=0-5"), None);
+        assert_eq!(sanitize_range_header("bytes="), None);
+        assert_eq!(sanitize_range_header("bytes=---"), None);
+        assert_eq!(sanitize_range_header("bytes=0-9\r\nX-Injected: 1"), None);
+        assert_eq!(sanitize_range_header(&format!("bytes={}", "0".repeat(130))), None);
     }
 }

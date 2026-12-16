@@ -48,13 +48,13 @@ pub fn sign_get_or_head(
     let date_stamp = timestamp.format("%Y%m%d").to_string();
 
     let mut headers: BTreeMap<&str, String> = BTreeMap::new();
-    headers.insert("host", host.trim().to_string());
+    headers.insert("host", collapse_spaces(host));
     headers.insert("x-amz-content-sha256", EMPTY_PAYLOAD_SHA256.to_string());
     headers.insert("x-amz-date", amz_date.clone());
     if let Some(range) = range_header {
-        let trimmed = range.trim();
-        if !trimmed.is_empty() {
-            headers.insert("range", trimmed.to_string());
+        let normalized = collapse_spaces(range);
+        if !normalized.is_empty() {
+            headers.insert("range", normalized);
         }
     }
 
@@ -110,6 +110,10 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
     mac.finalize().into_bytes().to_vec()
 }
 
+fn collapse_spaces(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub fn aws_uri_encode(input: &str, preserve_slash: bool) -> String {
     let mut out = String::with_capacity(input.len());
     for &b in input.as_bytes() {
@@ -161,5 +165,31 @@ mod tests {
             build_object_uri("youngsville-council-podcast", "/podcast/", "episodes/ep 1.mp3"),
             "/youngsville-council-podcast/podcast/episodes/ep%201.mp3"
         );
+    }
+
+    #[test]
+    fn collapses_internal_whitespace_in_signed_range_header() {
+        let ts = Utc.with_ymd_and_hms(2026, 12, 15, 0, 0, 0).unwrap();
+        let clean = sign_get_or_head(
+            "GET",
+            "/test.txt",
+            "examplebucket.object.fastlystorage.app",
+            Some("bytes=0-9, 20-29"),
+            "TEST_ACCESS_KEY_ID",
+            "test-secret-access-key",
+            "us-east",
+            ts,
+        );
+        let padded = sign_get_or_head(
+            "GET",
+            "/test.txt",
+            "  examplebucket.object.fastlystorage.app  ",
+            Some("  bytes=0-9,    20-29  "),
+            "TEST_ACCESS_KEY_ID",
+            "test-secret-access-key",
+            "us-east",
+            ts,
+        );
+        assert_eq!(clean, padded);
     }
 }
