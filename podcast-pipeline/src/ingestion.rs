@@ -24,6 +24,8 @@ pub struct MeetingTranscript {
     pub meeting_title: String,
     /// Whether this filename matches the canonical published archive format (`THHMM_City_Council_...`).
     pub is_canonical_recording: bool,
+    /// Optional paths to matching scraped official approved minutes files for the same date.
+    pub matched_minutes_paths: Vec<PathBuf>,
     /// Optional paths to matching scraped agenda/packet files for the same date.
     pub matched_agenda_paths: Vec<PathBuf>,
     /// Transcript file size in bytes.
@@ -46,42 +48,22 @@ impl MeetingTranscript {
         Ok((cleaned, hash))
     }
 
+    /// Reads any matched official approved minutes files and combines them into a bounded context string.
+    pub fn read_minutes_context(&self, max_chars: usize) -> Result<Option<String>> {
+        read_combined_docs(
+            &self.matched_minutes_paths,
+            max_chars,
+            "Official minutes context truncated for prompt length",
+        )
+    }
+
     /// Reads any matched agenda/packet files and combines them into a bounded context string.
     pub fn read_agenda_context(&self, max_chars: usize) -> Result<Option<String>> {
-        if self.matched_agenda_paths.is_empty() {
-            return Ok(None);
-        }
-
-        let mut combined = String::new();
-        for path in &self.matched_agenda_paths {
-            match fs::read_to_string(path) {
-                Ok(text) => {
-                    if !combined.is_empty() {
-                        combined.push_str("\n\n---\n\n");
-                    }
-                    combined.push_str(&text);
-                }
-                Err(err) => {
-                    warn!(
-                        "Could not read matched agenda document {}: {err}",
-                        path.display()
-                    );
-                }
-            }
-        }
-
-        if combined.trim().is_empty() {
-            return Ok(None);
-        }
-
-        if combined.chars().count() > max_chars {
-            let truncated: String = combined.chars().take(max_chars).collect();
-            Ok(Some(format!(
-                "{truncated}\n\n[Agenda/packet context truncated for prompt length]"
-            )))
-        } else {
-            Ok(Some(combined))
-        }
+        read_combined_docs(
+            &self.matched_agenda_paths,
+            max_chars,
+            "Agenda/packet context truncated for prompt length",
+        )
     }
 }
 
@@ -117,7 +99,7 @@ pub fn discover_transcripts(
         );
     }
 
-    let agenda_index = build_agenda_index(agendas_dir);
+    let docs_index = build_docs_index(agendas_dir);
     let mut discovered = Vec::new();
 
     for entry in fs::read_dir(transcripts_dir)
@@ -150,9 +132,14 @@ pub fn discover_transcripts(
 
         match parse_transcript_filename(&filename) {
             Some(parsed) => {
-                let matched_agenda_paths = agenda_index
+                let (matched_minutes_paths, matched_agenda_paths) = docs_index
                     .get(&parsed.meeting_date)
-                    .cloned()
+                    .map(|date_docs| {
+                        (
+                            select_docs_for_meeting(&date_docs.minutes, &parsed.meeting_title),
+                            select_docs_for_meeting(&date_docs.agendas, &parsed.meeting_title),
+                        )
+                    })
                     .unwrap_or_default();
 
                 discovered.push(MeetingTranscript {
@@ -163,6 +150,7 @@ pub fn discover_transcripts(
                     meeting_datetime_utc: parsed.meeting_datetime_utc,
                     meeting_title: parsed.meeting_title,
                     is_canonical_recording: parsed.is_canonical_recording,
+                    matched_minutes_paths,
                     matched_agenda_paths,
                     file_size_bytes: meta.len(),
                 });
@@ -402,10 +390,89 @@ fn deduplicate_same_session(items: Vec<MeetingTranscript>) -> Vec<MeetingTranscr
     by_id.into_values().collect()
 }
 
-/// Builds a map of `NaiveDate -> Vec<PathBuf>` for scraped agenda/packet files.
-fn build_agenda_index(agendas_dir: Option<&Path>) -> HashMap<NaiveDate, Vec<PathBuf>> {
-    let mut index: HashMap<NaiveDate, Vec<PathBuf>> = HashMap::new();
-    let Some(dir) = agendas_dir else {
+#[derive(Debug, Default)]
+struct DateDocs {
+    minutes: Vec<PathBuf>,
+    agendas: Vec<PathBuf>,
+}
+
+fn read_combined_docs(
+    paths: &[PathBuf],
+    max_chars: usize,
+    truncation_note: &str,
+) -> Result<Option<String>> {
+    if paths.is_empty() {
+        return Ok(None);
+    }
+
+    let mut combined = String::new();
+    for path in paths {
+        match fs::read_to_string(path) {
+            Ok(text) => {
+                if !combined.is_empty() {
+                    combined.push_str("\n\n---\n\n");
+                }
+                combined.push_str(&text);
+            }
+            Err(err) => {
+                warn!("Could not read matched meeting document {}: {err}", path.display());
+            }
+        }
+    }
+
+    if combined.trim().is_empty() {
+        return Ok(None);
+    }
+
+    if combined.chars().count() > max_chars {
+        let truncated: String = combined.chars().take(max_chars).collect();
+        Ok(Some(format!("{truncated}\n\n[{truncation_note}]")))
+    } else {
+        Ok(Some(combined))
+    }
+}
+
+/// Filters same-day documents by meeting kind (`special`, `public_hearing`, `regular`) when
+/// multiple meetings occurred on the same calendar date; falls back to all date-matched files.
+fn select_docs_for_meeting(paths: &[PathBuf], meeting_title: &str) -> Vec<PathBuf> {
+    if paths.len() <= 1 {
+        return paths.to_vec();
+    }
+
+    let title_lower = meeting_title.to_ascii_lowercase();
+    let kind_token = if title_lower.contains("special") {
+        Some("special")
+    } else if title_lower.contains("public hearing") {
+        Some("public_hearing")
+    } else if title_lower.contains("regular") {
+        Some("regular")
+    } else {
+        None
+    };
+
+    if let Some(token) = kind_token {
+        let filtered: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.to_ascii_lowercase().contains(token))
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect();
+        if !filtered.is_empty() {
+            return filtered;
+        }
+    }
+
+    paths.to_vec()
+}
+
+/// Builds a map of `NaiveDate -> DateDocs` separating official minutes from agendas/packets.
+fn build_docs_index(docs_dir: Option<&Path>) -> HashMap<NaiveDate, DateDocs> {
+    let mut index: HashMap<NaiveDate, DateDocs> = HashMap::new();
+    let Some(dir) = docs_dir else {
         return index;
     };
     if !dir.is_dir() {
@@ -422,17 +489,26 @@ fn build_agenda_index(agendas_dir: Option<&Path>) -> HashMap<NaiveDate, Vec<Path
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
+            let lower = name.to_ascii_lowercase();
+            if !lower.ends_with(".txt") {
+                continue;
+            }
             if let Some(caps) = re_date.captures(name) {
                 if let Ok(date) = NaiveDate::parse_from_str(&caps[1], "%Y-%m-%d") {
-                    index.entry(date).or_default().push(path);
+                    let entry_docs = index.entry(date).or_default();
+                    if lower.contains("minutes") {
+                        entry_docs.minutes.push(path);
+                    } else {
+                        entry_docs.agendas.push(path);
+                    }
                 }
             }
         }
     }
 
-    for paths in index.values_mut() {
-        // Put agendas before packets deterministically
-        paths.sort();
+    for date_docs in index.values_mut() {
+        date_docs.minutes.sort();
+        date_docs.agendas.sort();
     }
 
     index
@@ -483,5 +559,49 @@ mod tests {
         let raw = " you you you you you you you you Lord, I pray that we let thanksgiving...";
         let cleaned = clean_whisper_artifacts(raw);
         assert!(cleaned.starts_with("Lord, I pray"));
+    }
+
+    #[test]
+    fn separates_minutes_from_agendas_and_matches_meeting_kind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tx_dir = tmp.path().join("transcriptions");
+        let docs_dir = tmp.path().join("meeting_documents");
+        fs::create_dir_all(&tx_dir).unwrap();
+        fs::create_dir_all(&docs_dir).unwrap();
+
+        fs::write(
+            tx_dir.join("2026-11-12T550_PM_Council_Meeting_11.12.26.txt"),
+            "Transcript text for Nov 12.",
+        )
+        .unwrap();
+        fs::write(
+            docs_dir.join("2026-11-12_regular_minutes.txt"),
+            "Official minutes: Ordinance No. 520-2026 passed 3-2.",
+        )
+        .unwrap();
+        fs::write(
+            docs_dir.join("2026-11-12_special_minutes.txt"),
+            "Special meeting minutes.",
+        )
+        .unwrap();
+        fs::write(
+            docs_dir.join("2026-11-12_regular_agenda.txt"),
+            "Agenda text for Nov 12.",
+        )
+        .unwrap();
+
+        let meetings =
+            discover_transcripts(&tx_dir, Some(&docs_dir), &DiscoveryOptions::default()).unwrap();
+        assert_eq!(meetings.len(), 1);
+        assert_eq!(meetings[0].matched_minutes_paths.len(), 1);
+        assert!(meetings[0].matched_minutes_paths[0]
+            .to_string_lossy()
+            .contains("2026-11-12_regular_minutes.txt"));
+        assert_eq!(meetings[0].matched_agenda_paths.len(), 1);
+
+        let min_ctx = meetings[0].read_minutes_context(24_000).unwrap().unwrap();
+        assert!(min_ctx.contains("Ordinance No. 520-2026"));
+        let ag_ctx = meetings[0].read_agenda_context(16_000).unwrap().unwrap();
+        assert!(ag_ctx.contains("Agenda text"));
     }
 }

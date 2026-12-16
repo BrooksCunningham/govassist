@@ -57,6 +57,8 @@ pub struct PublishedEpisode {
     pub chapters_url: Option<String>,
     pub script_model: String,
     pub tts_model: String,
+    #[serde(default)]
+    pub included_minutes: bool,
     pub generated_at: DateTime<Utc>,
 }
 

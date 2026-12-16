@@ -220,6 +220,7 @@ async fn stitches_masters_audio_with_ffmpeg_and_builds_valid_rss_vtt_chapters() 
         ),
         script_model: "gemini-3.1-pro-preview".into(),
         tts_model: "gemini-3.8-flash-tts".into(),
+        included_minutes: true,
         generated_at: Utc::now(),
     });
 
@@ -398,12 +399,18 @@ async fn verifies_gemini_script_and_multispeaker_tts_http_contracts() {
         meeting_datetime_utc: Utc.with_ymd_and_hms(2026, 11, 13, 0, 0, 0).unwrap(),
         meeting_title: "City Council Regular Meeting".into(),
         is_canonical_recording: false,
+        matched_minutes_paths: vec![],
         matched_agenda_paths: vec![],
         file_size_bytes: 100,
     };
 
     let script = client
-        .generate_podcast_script(&meeting, "Council approved Resolution 2026-33.", None)
+        .generate_podcast_script(
+            &meeting,
+            "Council approved Resolution 2026-33.",
+            Some("OFFICIAL MINUTES: Ordinance No. 520-2026 passed 3-2."),
+            Some("Agenda item 7.3: Resolution 2026-33."),
+        )
         .await
         .expect("script generation should succeed");
     assert_eq!(script.turns.len(), 2);
@@ -421,6 +428,19 @@ async fn verifies_gemini_script_and_multispeaker_tts_http_contracts() {
     let script_req_body: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
     assert_eq!(script_req_body["generationConfig"]["responseMimeType"], "application/json");
     assert!(script_req_body["generationConfig"]["responseSchema"].is_object());
+    let prompt_text = script_req_body["contents"][0]["parts"][0]["text"]
+        .as_str()
+        .expect("prompt text should be present");
+    let min_pos = prompt_text
+        .find("OFFICIAL APPROVED MEETING MINUTES")
+        .expect("prompt should include minutes section");
+    let agenda_pos = prompt_text
+        .find("OFFICIAL AGENDA / PACKET CONTEXT")
+        .expect("prompt should include agenda section");
+    let tx_pos = prompt_text
+        .find("MEETING TRANSCRIPT")
+        .expect("prompt should include transcript section");
+    assert!(min_pos < agenda_pos && agenda_pos < tx_pos);
 
     let tts_req_body: serde_json::Value = serde_json::from_slice(&reqs[1].body).unwrap();
     assert_eq!(tts_req_body["generationConfig"]["responseModalities"][0], "AUDIO");

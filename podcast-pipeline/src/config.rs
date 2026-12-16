@@ -262,10 +262,10 @@ fn default_transcripts_dir() -> PathBuf {
 
 fn default_agendas_dir() -> Option<PathBuf> {
     for candidate in [
-        "./scraped_content",
-        "../scraped_content",
         "./meeting_documents",
         "../meeting_documents",
+        "./scraped_content",
+        "../scraped_content",
     ] {
         let p = PathBuf::from(candidate);
         if p.is_dir() {

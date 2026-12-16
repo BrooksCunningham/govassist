@@ -9,6 +9,7 @@ moviepy==2.2.1
 numpy==2.4.6
 pillow==11.3.0
 proglog==0.1.12
+pypdf==7.4.0
 python-dotenv==1.2.2
 requests==2.34.2
 setuptools==80.9.0
