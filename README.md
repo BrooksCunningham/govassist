@@ -1,5 +1,7 @@
 
 # Govassist
+https://govassist.brookscunningham.com/
+
 
 [![Run Transcription Pipeline](https://github.com/BrooksCunningham/govassist/actions/workflows/transcribe.yml/badge.svg)](https://github.com/BrooksCunningham/govassist/actions/workflows/transcribe.yml)
 [![Scrape Meeting Documents](https://github.com/BrooksCunningham/govassist/actions/workflows/scrape_meetings.yml/badge.svg)](https://github.com/BrooksCunningham/govassist/actions/workflows/scrape_meetings.yml)
