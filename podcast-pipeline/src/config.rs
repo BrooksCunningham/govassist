@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
 use std::env;
+use std::fmt;
 use std::path::PathBuf;
 
 /// Top-level runtime configuration loaded from environment variables (and `.env` if present).
@@ -15,7 +16,7 @@ pub struct PipelineConfig {
     pub channel: PodcastChannelConfig,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GeminiConfig {
     pub api_key: Option<String>,
     pub api_base_url: String,
@@ -30,6 +31,24 @@ pub struct GeminiConfig {
     pub chunk_gap_ms: u32,
 }
 
+impl fmt::Debug for GeminiConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GeminiConfig")
+            .field("api_key", &self.api_key.as_ref().map(|_| "[REDACTED]"))
+            .field("api_base_url", &self.api_base_url)
+            .field("script_model", &self.script_model)
+            .field("tts_model", &self.tts_model)
+            .field("host_a_name", &self.host_a_name)
+            .field("host_a_voice", &self.host_a_voice)
+            .field("host_b_name", &self.host_b_name)
+            .field("host_b_voice", &self.host_b_voice)
+            .field("max_chunk_chars", &self.max_chunk_chars)
+            .field("max_chunk_turns", &self.max_chunk_turns)
+            .field("chunk_gap_ms", &self.chunk_gap_ms)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AudioConfig {
     pub ffmpeg_bin: String,
@@ -42,7 +61,7 @@ pub struct AudioConfig {
     pub target_lra: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct FastlyStorageConfig {
     pub endpoint: String,
     pub region: String,
@@ -52,7 +71,20 @@ pub struct FastlyStorageConfig {
     pub key_prefix: String,
 }
 
-#[derive(Debug, Clone)]
+impl fmt::Debug for FastlyStorageConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FastlyStorageConfig")
+            .field("endpoint", &self.endpoint)
+            .field("region", &self.region)
+            .field("bucket", &self.bucket)
+            .field("access_key_id", &"[REDACTED]")
+            .field("secret_access_key", &"[REDACTED]")
+            .field("key_prefix", &self.key_prefix)
+            .finish()
+    }
+}
+
+#[derive(Clone)]
 pub struct FastlyCdnConfig {
     pub public_base_url: String,
     pub service_id: Option<String>,
@@ -60,6 +92,19 @@ pub struct FastlyCdnConfig {
     pub feed_surrogate_key: String,
     pub purge_url_too: bool,
     pub api_base_url: String,
+}
+
+impl fmt::Debug for FastlyCdnConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FastlyCdnConfig")
+            .field("public_base_url", &self.public_base_url)
+            .field("service_id", &self.service_id.as_ref().map(|_| "[REDACTED]"))
+            .field("api_token", &self.api_token.as_ref().map(|_| "[REDACTED]"))
+            .field("feed_surrogate_key", &self.feed_surrogate_key)
+            .field("purge_url_too", &self.purge_url_too)
+            .field("api_base_url", &self.api_base_url)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -262,10 +307,10 @@ fn default_transcripts_dir() -> PathBuf {
 
 fn default_agendas_dir() -> Option<PathBuf> {
     for candidate in [
-        "./scraped_content",
-        "../scraped_content",
         "./meeting_documents",
         "../meeting_documents",
+        "./scraped_content",
+        "../scraped_content",
     ] {
         let p = PathBuf::from(candidate);
         if p.is_dir() {
@@ -296,5 +341,47 @@ where
             .parse::<T>()
             .map_err(|e| anyhow::anyhow!("Invalid value for {key}='{raw}': {e}")),
         None => Ok(default),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_all_secret_fields() {
+        let gemini = GeminiConfig {
+            api_key: Some("SUPER_SECRET_GEMINI_KEY".into()),
+            api_base_url: "https://generativelanguage.googleapis.com".into(),
+            script_model: "m1".into(),
+            tts_model: "m2".into(),
+            host_a_name: "Maya".into(),
+            host_a_voice: "Kore".into(),
+            host_b_name: "Caleb".into(),
+            host_b_voice: "Charon".into(),
+            max_chunk_chars: 2200,
+            max_chunk_turns: 10,
+            chunk_gap_ms: 250,
+        };
+        let storage = FastlyStorageConfig {
+            endpoint: "https://us-east.object.fastlystorage.app".into(),
+            region: "us-east".into(),
+            bucket: "b".into(),
+            access_key_id: "SUPER_SECRET_ACCESS_KEY".into(),
+            secret_access_key: "SUPER_SECRET_S3_KEY".into(),
+            key_prefix: "".into(),
+        };
+        let cdn = FastlyCdnConfig {
+            public_base_url: "https://example.com".into(),
+            service_id: Some("SUPER_SECRET_SERVICE_ID".into()),
+            api_token: Some("SUPER_SECRET_FASTLY_TOKEN".into()),
+            feed_surrogate_key: "feed.xml".into(),
+            purge_url_too: false,
+            api_base_url: "https://api.fastly.com".into(),
+        };
+
+        let rendered = format!("{gemini:?} {storage:?} {cdn:?}");
+        assert!(!rendered.contains("SUPER_SECRET_"));
+        assert!(rendered.contains("[REDACTED]"));
     }
 }

@@ -197,13 +197,13 @@ pub async fn master_wav_to_mp3(
             "-id3v2_version",
             "3",
             "-metadata",
-            &format!("title={}", metadata.title),
+            &format!("title={}", sanitize_id3_value(metadata.title)),
             "-metadata",
-            &format!("artist={}", metadata.artist),
+            &format!("artist={}", sanitize_id3_value(metadata.artist)),
             "-metadata",
-            &format!("album={}", metadata.album),
+            &format!("album={}", sanitize_id3_value(metadata.album)),
             "-metadata",
-            &format!("date={}", metadata.date),
+            &format!("date={}", sanitize_id3_value(metadata.date)),
         ])
         .arg(output_mp3)
         .output()
@@ -377,6 +377,18 @@ fn parse_loudnorm_stats(stderr: &str) -> Option<LoudnormStats> {
     let start = stderr.rfind('{')?;
     let end = stderr[start..].find('}')? + start + 1;
     serde_json::from_str::<LoudnormStats>(&stderr[start..end]).ok()
+}
+
+fn sanitize_id3_value(raw: &str) -> String {
+    raw.chars()
+        .map(|c| match c {
+            '\r' | '\n' | '\0' => ' ',
+            other => other,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]

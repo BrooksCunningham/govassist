@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use quick_xml::events::{BytesCData, BytesDecl, BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
+use regex::Regex;
 use std::collections::HashSet;
 use std::io::Cursor;
 use uuid::Uuid;
@@ -121,9 +122,10 @@ pub fn build_rss_feed(
         write_text_elem(&mut writer, "description", &ep.episode_summary)?;
         write_text_elem(&mut writer, "itunes:summary", &ep.episode_summary)?;
 
-        // Rich HTML show notes in <content:encoded> CDATA
+        // Rich HTML show notes in <content:encoded> CDATA (sanitized against strict tag allowlist)
         writer.write_event(Event::Start(BytesStart::new("content:encoded")))?;
-        let safe_html = ep.show_notes_html.replace("]]>", "]]]]><![CDATA[>");
+        let safe_html = sanitize_show_notes_html(&ep.show_notes_html)
+            .replace("]]>", "]]]]><![CDATA[>");
         writer.write_event(Event::CData(BytesCData::new(&safe_html)))?;
         writer.write_event(Event::End(BytesEnd::new("content:encoded")))?;
 
@@ -462,4 +464,98 @@ pub fn validate_feed_xml(xml: &str) -> FeedValidationReport {
     }
 
     report
+}
+
+/// Sanitizes LLM-generated HTML show notes against a strict structural tag allowlist
+/// (`p`, `h3`, `ul`, `li`, `strong`, `em`, `br`) with all attributes stripped, removing
+/// `<script>`, `<style>`, comments, event handlers, and arbitrary tags before embedding
+/// into `<content:encoded>` CDATA.
+pub fn sanitize_show_notes_html(raw: &str) -> String {
+    let re_script = Regex::new(r"(?is)<script\b[^>]*>.*?</script\s*>").expect("valid script regex");
+    let re_style = Regex::new(r"(?is)<style\b[^>]*>.*?</style\s*>").expect("valid style regex");
+    let re_comment = Regex::new(r"(?s)<!--.*?-->").expect("valid comment regex");
+
+    let stripped = re_script.replace_all(raw, "");
+    let stripped = re_style.replace_all(&stripped, "");
+    let stripped = re_comment.replace_all(&stripped, "");
+
+    let mut out = String::with_capacity(stripped.len());
+    let mut rest = stripped.as_ref();
+
+    while let Some(lt) = rest.find('<') {
+        out.push_str(&rest[..lt]);
+        let after_lt = &rest[lt + 1..];
+        let Some(gt) = after_lt.find('>') else {
+            // Unclosed '<' — escape literally
+            out.push_str("&lt;");
+            rest = after_lt;
+            continue;
+        };
+
+        let tag_body = after_lt[..gt].trim();
+        rest = &after_lt[gt + 1..];
+
+        let (is_closing, name_part) = if let Some(s) = tag_body.strip_prefix('/') {
+            (true, s.trim_start())
+        } else {
+            (false, tag_body)
+        };
+
+        let tag_name: String = name_part
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect::<String>()
+            .to_ascii_lowercase();
+
+        match tag_name.as_str() {
+            "br" => {
+                if !is_closing {
+                    out.push_str("<br />");
+                }
+            }
+            "p" | "h3" | "ul" | "li" | "strong" | "em" => {
+                if is_closing {
+                    out.push_str(&format!("</{tag_name}>"));
+                } else {
+                    out.push_str(&format!("<{tag_name}>"));
+                }
+            }
+            _ => {
+                // Disallowed tag (e.g., script, img, iframe, a, svg) — drop tag
+            }
+        }
+    }
+
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_xss_payloads_while_preserving_safe_show_notes_html() {
+        let dirty = concat!(
+            r#"<h3 onclick="alert(1)">Key Votes</h3>"#,
+            r#"<script>alert('xss')</script>"#,
+            r#"<style>body{display:none}</style>"#,
+            r#"<p class="x">Council passed <strong>Ordinance 520-2026</strong>.<br></p>"#,
+            r#"<img src=x onerror="fetch('https://evil.test')">"#,
+            r#"<ul><li><a href="javascript:alert(1)">Drainage update</a></li></ul>"#,
+            r#"<!-- hidden comment -->"#,
+        );
+
+        let clean = sanitize_show_notes_html(dirty);
+        assert_eq!(
+            clean,
+            "<h3>Key Votes</h3><p>Council passed <strong>Ordinance 520-2026</strong>.<br /></p><ul><li>Drainage update</li></ul>"
+        );
+        assert!(!clean.to_ascii_lowercase().contains("script"));
+        assert!(!clean.to_ascii_lowercase().contains("onerror"));
+        assert!(!clean.to_ascii_lowercase().contains("onclick"));
+        assert!(!clean.to_ascii_lowercase().contains("javascript:"));
+        assert!(!clean.contains("<img"));
+        assert!(!clean.contains("<a"));
+    }
 }

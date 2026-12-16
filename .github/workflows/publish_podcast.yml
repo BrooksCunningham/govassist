@@ -20,11 +20,17 @@ on:
         description: "Optional earliest meeting date YYYY-MM-DD (blank = all dates)"
         required: false
         default: ""
+      require_minutes:
+        description: "Skip meetings that do not have scraped Official Approved Minutes yet"
+        type: boolean
+        required: false
+        default: false
   push:
     branches:
       - main
     paths:
       - "transcriptions/*.txt"
+      - "meeting_documents/*_minutes.txt"
   workflow_run:
     workflows:
       - "Run Transcription Pipeline"
@@ -84,9 +90,10 @@ jobs:
           INPUT_FORCE: ${{ inputs.force }}
           INPUT_LIMIT: ${{ inputs.limit }}
           INPUT_SINCE: ${{ inputs.since }}
+          INPUT_REQUIRE_MINUTES: ${{ inputs.require_minutes }}
           RUST_LOG: info
           TRANSCRIPTS_DIR: ../transcriptions
-          AGENDAS_DIR: ../scraped_content
+          AGENDAS_DIR: ../meeting_documents
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_SCRIPT_MODEL: ${{ vars.GEMINI_SCRIPT_MODEL || 'gemini-3-flash-preview' }}
           GEMINI_TTS_MODEL: ${{ vars.GEMINI_TTS_MODEL || 'gemini-3.8-flash-tts' }}
@@ -116,9 +123,12 @@ jobs:
             if [ -n "${INPUT_SINCE}" ]; then
               ARGS+=("--since=${INPUT_SINCE}")
             fi
+            if [ "${INPUT_REQUIRE_MINUTES}" = "true" ]; then
+              ARGS+=("--require-minutes")
+            fi
           else
-            # Automatic runs (push / workflow_run): publish only recent new meetings
-            # so monthly runs stay safely within Gemini Free Tier daily TTS quotas.
-            ARGS+=("--since" "2026-11-01" "--limit" "2")
+            # Automatic runs (push / workflow_run): publish recent meetings once their
+            # official approved minutes are available, staying within daily TTS quotas.
+            ARGS+=("--since" "2026-11-01" "--limit" "2" "--require-minutes")
           fi
           ./target/release/youngsville-podcast-pipeline "${ARGS[@]}"

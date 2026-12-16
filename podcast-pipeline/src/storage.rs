@@ -105,7 +105,7 @@ impl FastlyObjectStorage {
                         bail!(
                             "Fastly Object Storage PUT '{}' failed ({status}): {}",
                             full_key,
-                            err_body
+                            truncate_log(&err_body)
                         );
                     }
                     let delay = Duration::from_secs(2u64.pow(attempt as u32));
@@ -190,7 +190,7 @@ impl FastlyObjectStorage {
                         bail!(
                             "Fastly Object Storage GET '{}' failed ({status}): {}",
                             full_key,
-                            err_body
+                            truncate_log(&err_body)
                         );
                     }
                     let delay = Duration::from_secs(2u64.pow(attempt as u32));
@@ -333,6 +333,15 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
 
 fn collapse_spaces(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn truncate_log(s: &str) -> String {
+    if s.chars().count() > 600 {
+        let cut: String = s.chars().take(600).collect();
+        format!("{cut}... (truncated)")
+    } else {
+        s.to_string()
+    }
 }
 
 /// Percent-encodes URI components per AWS SigV4 rules (RFC 3986 unreserved characters only).

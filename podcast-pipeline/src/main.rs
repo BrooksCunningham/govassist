@@ -83,6 +83,10 @@ struct RunArgs {
     /// Save generated Gemini script JSON files alongside local artifacts for inspection
     #[arg(long)]
     save_scripts: bool,
+
+    /// Skip meetings that do not have scraped Official Approved Minutes yet
+    #[arg(long)]
+    require_minutes: bool,
 }
 
 #[derive(Debug, Args)]
@@ -180,6 +184,13 @@ async fn cmd_run(cfg: &PipelineConfig, args: RunArgs) -> Result<()> {
             );
             continue;
         }
+        if args.require_minutes && meeting.matched_minutes_paths.is_empty() {
+            info!(
+                "Skipping meeting '{}' ({}): --require-minutes is set and no official minutes were found",
+                meeting.meeting_id, meeting.source_filename
+            );
+            continue;
+        }
         pending.push(meeting);
     }
 
@@ -210,7 +221,20 @@ async fn cmd_run(cfg: &PipelineConfig, args: RunArgs) -> Result<()> {
         );
 
         let (transcript_text, transcript_sha256) = meeting.read_content_and_hash()?;
-        let agenda_context = meeting.read_agenda_context(24_000)?;
+        let minutes_context = meeting.read_minutes_context(24_000)?;
+        if minutes_context.is_some() {
+            info!(
+                "Attached {} matched official minutes document(s) for {}",
+                meeting.matched_minutes_paths.len(),
+                meeting.meeting_id
+            );
+        } else {
+            warn!(
+                "No official minutes found for {}; generating from transcript/agenda only",
+                meeting.meeting_id
+            );
+        }
+        let agenda_context = meeting.read_agenda_context(16_000)?;
         if agenda_context.is_some() {
             info!(
                 "Attached {} matched agenda/packet document(s) for {}",
@@ -221,7 +245,12 @@ async fn cmd_run(cfg: &PipelineConfig, args: RunArgs) -> Result<()> {
 
         // 1. Structured two-host script & metadata via Gemini
         let script = gemini
-            .generate_podcast_script(meeting, &transcript_text, agenda_context.as_deref())
+            .generate_podcast_script(
+                meeting,
+                &transcript_text,
+                minutes_context.as_deref(),
+                agenda_context.as_deref(),
+            )
             .await
             .with_context(|| format!("Script generation failed for {}", meeting.meeting_id))?;
 
@@ -353,6 +382,7 @@ async fn cmd_run(cfg: &PipelineConfig, args: RunArgs) -> Result<()> {
             chapters_url: Some(cfg.cdn.public_url(&chapters_rel_key)),
             script_model: cfg.gemini.script_model.clone(),
             tts_model: cfg.gemini.tts_model.clone(),
+            included_minutes: minutes_context.is_some(),
             generated_at: Utc::now(),
         };
 
@@ -393,10 +423,10 @@ async fn cmd_list(cfg: &PipelineConfig, args: ListArgs) -> Result<()> {
     };
 
     println!(
-        "{:<12} {:<10} {:<7} {:<44} {}",
-        "DATE", "STATUS", "AGENDAS", "MEETING ID", "SOURCE FILE"
+        "{:<12} {:<10} {:<7} {:<7} {:<44} {}",
+        "DATE", "STATUS", "MINUTES", "AGENDAS", "MEETING ID", "SOURCE FILE"
     );
-    println!("{}", "-".repeat(115));
+    println!("{}", "-".repeat(123));
 
     for m in &meetings {
         let status = if manifest.is_processed(&m.meeting_id, &m.source_filename) {
@@ -405,9 +435,10 @@ async fn cmd_list(cfg: &PipelineConfig, args: ListArgs) -> Result<()> {
             "pending"
         };
         println!(
-            "{:<12} {:<10} {:<7} {:<44} {}",
+            "{:<12} {:<10} {:<7} {:<7} {:<44} {}",
             m.meeting_date,
             status,
+            m.matched_minutes_paths.len(),
             m.matched_agenda_paths.len(),
             m.meeting_id,
             m.source_filename
